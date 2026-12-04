@@ -14,7 +14,7 @@ Tesseract VP turns a Fire TV Cube into a video processor that sits between your 
 
 This repository holds Tesseract VP's **signed releases**, its [roadmap](ROADMAP.md) and the [wiki](https://github.com/Javbomb/tesseract-vp/wiki). Installed Cubes update themselves from here.
 
-**[Download Tesseract VP Setup for Windows](https://github.com/Javbomb/tesseract-vp/releases/download/stable/Tesseract-VP-Setup.exe)** · [Website](https://javbomb.github.io/tesseract-vp/) · [DTM compare](https://javbomb.github.io/tesseract-vp/compare/) · [Upscaling compare](https://javbomb.github.io/tesseract-vp/upscaling/) · [UI demo](https://javbomb.github.io/tesseract-vp/demo/) · [HDMI output test](https://javbomb.github.io/tesseract-vp/hdmi-test/) · [All releases](https://github.com/Javbomb/tesseract-vp/releases) · [Install](#installing) · [Wiki](https://github.com/Javbomb/tesseract-vp/wiki)
+**[Download Tesseract VP Setup for Windows](https://github.com/Javbomb/tesseract-vp/releases/download/stable/Tesseract-VP-Setup.exe)** · [Website](https://javbomb.github.io/tesseract-vp/) · [DTM compare](https://javbomb.github.io/tesseract-vp/compare/) · [Upscaling compare](https://javbomb.github.io/tesseract-vp/upscaling/) · [UI demo](https://javbomb.github.io/tesseract-vp/demo/) · [HDMI output test](https://javbomb.github.io/tesseract-vp/hdmi-test/) · [All releases](https://github.com/Javbomb/tesseract-vp/releases) · [Install](#installing) · [Wiki](https://github.com/Javbomb/tesseract-vp/wiki) · [Buy me a coffee](https://buymeacoffee.com/tesseractvp)
 
 > **Testers wanted.** The first Stable release, **20261126**, is out. If you have an unlocked Fire TV Cube (3rd generation), please try it and tell us how it goes: the wiki's [Testing guide](https://github.com/Javbomb/tesseract-vp/wiki/Testing-guide) lists what to try, and problems go in [Issues](https://github.com/Javbomb/tesseract-vp/issues/new/choose).
 
@@ -220,6 +220,12 @@ The full plan, item by item, is in **[ROADMAP.md](ROADMAP.md)**.
 - **[Wiki](https://github.com/Javbomb/tesseract-vp/wiki)**: installing, your first film, every page of the control page, troubleshooting and known issues.
 - **[Issues](https://github.com/Javbomb/tesseract-vp/issues/new/choose)**: report a problem or suggest something. Please include the version, your display and receiver, and what was playing.
 
+
+## Buy me a coffee
+
+A lot of you have asked for a way to say thanks, so here it is: **[buymeacoffee.com/tesseractvp](https://buymeacoffee.com/tesseractvp)**.
+
+Tesseract VP stays free, and nothing is locked behind it. If you enjoy it and get value from it, a coffee is a lovely way to say thanks and helps with test gear and the time I put into fixes and new features. Thanks to everyone testing, reporting and sharing logs; it's made a huge difference.
 
 ## Credits
 
