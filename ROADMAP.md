@@ -114,7 +114,6 @@ This roadmap takes Tesseract VP from a tone-mapping box to a full video processo
 | ⬜ | **Profiles per display** | A Cube used with more than one display recognises the connected one and loads its own profile: peak, tone mapping and calibration. |
 | ⬜ | **4096x2160 output** | For projectors with 17:9 panels. |
 | ⬜ | **SDR brightness with HDR10 out** | SDR sources get their own level when the output is HDR10, for displays with one brightness setting for both. |
-| ⬜ | **Tone mapping for CoreELEC and LibreELEC** | The tone mapping as a module for CoreELEC and LibreELEC players. |
 | ⬜ | **Display roll-off model for HDR10 out** | <ul><li>An optional BT.2390 model of a display that rolls off HDR10 by itself, undone before the signal leaves, so the light still tracks PQ to the peak.</li><li>Off by default, checked with the PQ check pattern.</li></ul> |
 | ✅ | **Dolby Vision with full enhancement layer (FEL)** | <ul><li>Full FEL films rebuilt to their 12-bit picture by signde's Kodi FEL, built on djnice's FEL work.</li><li>Sent as Dolby Vision to the display, or tone mapped by us.</li></ul> |
 | ✅ | **Lossless audio, built in** | <ul><li>Dolby TrueHD Atmos, DTS-HD Master Audio and DTS:X go to the receiver untouched, bitstreamed, and Dolby Atmos from Netflix and Disney+ arrives as Atmos.</li><li>Built into Tesseract VP: nothing else to install, and it stays up to date with it.</li><li>The signal card shows the format going out.</li></ul> |
