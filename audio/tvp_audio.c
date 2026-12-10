@@ -1,8 +1,14 @@
-/* Wraps the stock Amlogic primary audio HAL; see README.md. */
+/* Wraps the stock Amlogic primary audio HAL; see audio/README.md. */
 #define LOG_TAG "TesseractAudio"
 #include "hal_types.h"
 #include "iec_dtshd.h"
+#include "iecpos.h"
+#include "objloud.h"
+#include "objpub.h"
+#include "objview.h"
 #include "sniff.h"
+#include "thdview.h"
+#include "thdloud.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -17,6 +23,8 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/system_properties.h>
+#include <time.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -27,7 +35,7 @@
 #define STOCK_HAL "/vendor/lib/hw/audio.primary.amlogic.so"
 #define AUD_CAP "/sys/class/amhdmitx/amhdmitx0/aud_cap"
 
-static int g_bypass = 1, g_dsp = 1, g_dtshd = 1;
+static int g_bypass = 1, g_dsp = 1, g_dtshd = 1, g_loud = 1, g_in_tap = 1, g_iecpos = 1, g_in_hold = 1;
 
 static void *g_stock_dso;
 static struct hw_module_t *g_stock_hmi;
@@ -106,6 +114,13 @@ struct pcm_config_head { unsigned int channels, rate; };
 static void *(*real_pcm_open)(unsigned int, unsigned int, unsigned int, struct pcm_config_head *);
 static int (*real_pcm_close)(void *);
 static int (*real_pcm_write)(void *, const void *, unsigned int);
+static int (*real_pcm_read)(void *, void *, unsigned int);
+static int (*real_pcm_mmap_read)(void *, void *, unsigned int);
+/* HDMI In: the stock HAL reads the receiver's bitstream itself (an audio patch), so the object view taps its reads */
+static void in_tap_open(void *pcm, unsigned card, unsigned flags, const struct pcm_config_head *c);
+static void in_tap_feed(void *pcm, const void *data, unsigned int count);
+static void in_tap_close(void *pcm);
+static uint64_t mono_ms(void);
 static int (*real_pcm_is_ready)(void *);
 static int (*real_asp_command)(int, int, int, void *, void *, void *);
 
@@ -231,8 +246,51 @@ static int is_spdif_out(unsigned card, unsigned dev, unsigned flags)
     return card == 0 && (dev == 4 || dev == 5) && !(flags & PCM_IN);
 }
 
+/* HDMI In from a silent source: the stock HAL's nonblocking read waits ~0.5 s, then passes on one buffer of zeros, so its
+   HDMI output opens and closes twice a second and the AV receiver re-locks each time (short black flashes). After 100 ms
+   without data the read gets real-time silence instead, so the output stays open; real data takes over on the next read. */
+#define PCM_NONBLOCK 0x10u
+#define HOLD_AFTER_MS 100
+static struct { void *pcm; unsigned bpf, rate; uint64_t last; int quiet; } g_hold;
+
+static void hold_open(void *pcm, unsigned card, unsigned flags, const struct pcm_config_head *c)
+{
+    static const unsigned char fmt_bytes[] = { 2, 4, 1, 4, 3 }; /* S16_LE, S32_LE, S8, S24_LE, S24_3LE */
+    unsigned fmt = ((const unsigned *)c)[4]; /* struct pcm_config: channels, rate, period_size, period_count, format */
+    if (!g_in_hold || card != 0 || !(flags & PCM_NONBLOCK) || !c->channels || c->rate < 8000 || fmt > 4) return;
+    g_hold.bpf = c->channels * fmt_bytes[fmt];
+    g_hold.rate = c->rate;
+    g_hold.last = mono_ms();
+    g_hold.quiet = 0;
+    g_hold.pcm = pcm;
+}
+
+static int hold_read(void *pcm, void *data, unsigned int count, int rc)
+{
+    if (pcm != g_hold.pcm || !count) return rc;
+    if (rc > 0) {
+        g_hold.last = mono_ms();
+        if (g_hold.quiet) { g_hold.quiet = 0; LOGI("HDMI In: sound is back from the source"); }
+        return rc;
+    }
+    if (rc != -EAGAIN || mono_ms() - g_hold.last < HOLD_AFTER_MS) return rc;
+    if (!g_hold.quiet) { g_hold.quiet = 1; LOGI("HDMI In: no sound from the source, keeping the output open with silence"); }
+    unsigned n = count - count % g_hold.bpf;
+    if (!n) return rc;
+    usleep((useconds_t)((uint64_t)n / g_hold.bpf * 1000000u / g_hold.rate));
+    rc = real_pcm_read(pcm, data, count);
+    if (rc != -EAGAIN) return hold_read(pcm, data, count, rc);
+    memset(data, 0, n);
+    return (int)n;
+}
+
 static void *hook_pcm_open(unsigned card, unsigned dev, unsigned flags, struct pcm_config_head *c)
 {
+    if (flags & PCM_IN) {
+        void *p = real_pcm_open(card, dev, flags, c);
+        if (p && c) { hold_open(p, card, flags, c); if (g_in_tap) in_tap_open(p, card, flags, c); }
+        return p;
+    }
     if (is_spdif_out(card, dev, flags)) {
         void *p = real_pcm_open(card, dev, flags, c);
         if (p) { atomic_store(&g_wire_pcm, p); wire_arm(); }
@@ -287,8 +345,24 @@ static int hook_pcm_write(void *pcm, const void *data, unsigned int count)
     return rc;
 }
 
+static int hook_pcm_read(void *pcm, void *data, unsigned int count)
+{
+    int rc = hold_read(pcm, data, count, real_pcm_read(pcm, data, count));
+    if (rc == 0) in_tap_feed(pcm, data, count);
+    return rc;
+}
+
+static int hook_pcm_mmap_read(void *pcm, void *data, unsigned int count)
+{
+    int rc = real_pcm_mmap_read(pcm, data, count);
+    if (rc == 0) in_tap_feed(pcm, data, count);
+    return rc;
+}
+
 static int hook_pcm_close(void *pcm)
 {
+    if (pcm == g_hold.pcm) g_hold.pcm = NULL;
+    in_tap_close(pcm);
     pthread_mutex_lock(&g_wire_lock);
     if (g_wire_bits_pcm == pcm) g_wire_bits_pcm = NULL;
     pthread_mutex_unlock(&g_wire_lock);
@@ -431,6 +505,10 @@ static void install_dsp_hooks(void)
         k += got_hook(hal, "pcm_open", (void *)hook_pcm_open, (void **)&real_pcm_open);
         k += got_hook(hal, "pcm_close", (void *)hook_pcm_close, (void **)&real_pcm_close);
         k += got_hook(hal, "pcm_write", (void *)hook_pcm_write, (void **)&real_pcm_write);
+        if (g_in_tap || g_in_hold) {
+            got_hook(hal, "pcm_read", (void *)hook_pcm_read, (void **)&real_pcm_read);
+            got_hook(hal, "pcm_mmap_read", (void *)hook_pcm_mmap_read, (void **)&real_pcm_mmap_read);
+        }
         hal_done = k > 0;
         n += k;
     }
@@ -652,6 +730,63 @@ static int open_output(struct audio_hw_device *dev, audio_io_handle_t handle, au
 }
 
 #define OUT_PROP "vendor.media.audio.tvp.out"
+#define OBJ_PATH "/data/vendor/audiohal/tvp_obj.bin"
+
+/* one HDMI In capture at a time: card 0 (the receiver's ports; the voice mics are card 1), 2 or 8 channels */
+static void *_Atomic g_in_pcm;
+static struct objview g_in_ov;
+static struct thdview g_in_tv;
+static int g_in_fmt;
+
+/* the brain's Object view setting: off ("0") leaves every stream unhooked */
+static int objects_on(void)
+{
+    char v[PROP_VALUE_MAX] = "";
+    return __system_property_get("vendor.media.audio.tvp.obj", v) <= 0 || strcmp(v, "0");
+}
+
+static void in_tap_open(void *pcm, unsigned card, unsigned flags, const struct pcm_config_head *c)
+{
+    (void)flags;
+    if (card != 0 || !c || (c->channels != 2 && c->channels != 8) || c->rate < 32000 || !objects_on()) return;
+    void *none = NULL;
+    if (!atomic_compare_exchange_strong(&g_in_pcm, &none, pcm)) return;
+    objview_init(&g_in_ov, 1);
+    thdview_init(&g_in_tv, 1);
+    g_in_fmt = 0;
+}
+
+static void in_tap_found(int fmt)
+{
+    if (g_in_fmt == fmt) return;
+    g_in_fmt = fmt;
+    if (objpub_open(OBJ_PATH) == 0) objpub_set_format(fmt, "7.1.4");
+    if (fmt == TVP_FMT_DDP && g_loud && objloud_start() == 0) objloud_claim(&g_in_ov);
+    LOGI("hdmi in: %s atmos objects", fmt == TVP_FMT_DDP ? "dd+" : "truehd");
+}
+
+static void in_tap_feed(void *pcm, const void *data, unsigned int count)
+{
+    if (!count || pcm != atomic_load_explicit(&g_in_pcm, memory_order_relaxed)) return;
+    uint64_t now = mono_ms();
+    if (objview_feed(&g_in_ov, data, count, now)) {
+        if (g_in_ov.sc.n) in_tap_found(TVP_FMT_DDP);
+        objpub_frame(g_in_ov.sc.obj, g_in_ov.sc.n, NULL);
+    }
+    if (thdview_feed(&g_in_tv, data, count, now)) {
+        if (g_in_tv.sc.n) in_tap_found(TVP_FMT_TRUEHD);
+        objpub_frame(g_in_tv.sc.obj, g_in_tv.sc.n, NULL);
+    }
+}
+
+static void in_tap_close(void *pcm)
+{
+    void *was = pcm;
+    if (!pcm || !atomic_compare_exchange_strong(&g_in_pcm, &was, NULL)) return;
+    objloud_release(&g_in_ov);
+    if (g_in_fmt && objpub_open(OBJ_PATH) == 0) { objpub_frame(NULL, 0, NULL); objpub_set_format(TVP_FMT_NONE, ""); }
+    g_in_fmt = 0;
+}
 #define MAX_PEEK 4
 
 static pthread_mutex_t g_pub_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -663,7 +798,11 @@ static struct peek {
     const char *codec, *src;
     int bitstream;
     uint32_t rate, ch;
+    struct objview *ov; /* DD+ Atmos: stays hooked after the sniff and feeds the object view */
+    struct thdview *tv; /* TrueHD Atmos, likewise */
 } g_peek[MAX_PEEK];
+/* the stream of each slot that feeds the object view; its writes find it here without the lock */
+static struct audio_stream_out *_Atomic g_live[MAX_PEEK];
 
 static void publish(const void *stream, const char *codec, int bitstream, uint32_t rate, uint32_t ch,
                     int atmos, int dtsx, const char *src)
@@ -676,6 +815,11 @@ static void publish(const void *stream, const char *codec, int bitstream, uint32
     atomic_store(&g_out_bits, bitstream);
     __system_property_set(OUT_PROP, v);
     pthread_mutex_unlock(&g_pub_lock);
+    /* the brain's object view: format and bed layout; DD+ object positions follow from peek_write */
+    if (objpub_open(OBJ_PATH) == 0) {
+        int f = objpub_fmt_for(codec, atmos, dtsx);
+        objpub_set_format(f, objpub_layout_for(f, ch));
+    }
 }
 
 static const char *iec_name(int codec)
@@ -690,10 +834,51 @@ static const char *iec_name(int codec)
     }
 }
 
+static uint64_t mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+/* debug: vendor.media.audio.tvp.appcap = <bytes> saves the start of the next live object stream as the app wrote it */
+static int g_app_fd = -2;
+static size_t g_app_left;
+
+static void app_cap(const void *buf, size_t bytes)
+{
+    if (g_app_fd == -2) {
+        char v[PROP_VALUE_MAX] = "";
+        g_app_fd = -1;
+        if (__system_property_get("vendor.media.audio.tvp.appcap", v) > 0 && atol(v) > 0) {
+            g_app_left = (size_t)atol(v);
+            g_app_fd = open("/data/vendor/audiohal/tvp_app.bin", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        }
+    }
+    if (g_app_fd < 0 || !g_app_left) return;
+    size_t n = bytes < g_app_left ? bytes : g_app_left;
+    if (write(g_app_fd, buf, n) != (ssize_t)n) g_app_left = 0; else g_app_left -= n;
+    if (!g_app_left) { close(g_app_fd); g_app_fd = -1; }
+}
+
 static ssize_t peek_write(struct audio_stream_out *o, const void *buf, size_t bytes)
 {
     ssize_t (*orig)(struct audio_stream_out *, const void *, size_t) = NULL;
     struct peek done = { 0 };
+    struct objview *drop = NULL;
+    struct thdview *tdrop = NULL;
+    int thd_live = 0;
+    for (int i = 0; i < MAX_PEEK; i++)
+        if (atomic_load_explicit(&g_live[i], memory_order_acquire) == o) {
+            struct peek *p = &g_peek[i];
+            app_cap(buf, bytes);
+            if (p->ov && objview_feed(p->ov, buf, (uint32_t)bytes, mono_ms())) objpub_frame(p->ov->sc.obj, p->ov->sc.n, NULL);
+            if (p->tv && thdview_feed(p->tv, buf, (uint32_t)bytes, mono_ms())) {
+                if (g_loud) thdloud_levels(&p->tv->sc);
+                objpub_frame(p->tv->sc.obj, p->tv->sc.n, NULL);
+            }
+            return p->write(o, buf, bytes);
+        }
     pthread_mutex_lock(&g_pub_lock);
     for (int i = 0; i < MAX_PEEK; i++) {
         struct peek *p = &g_peek[i];
@@ -702,16 +887,30 @@ static ssize_t peek_write(struct audio_stream_out *o, const void *buf, size_t by
         if (sniff_feed(p->sn, buf, (uint32_t)bytes)) {
             done = *p;
             if (p->sn->iec) done.codec = iec_name(p->sn->codec);
-            o->write = orig;
-            p->o = NULL;
+            p->sn = NULL;
+            int ddp = p->ov && done.sn->codec == SN_EAC3 && done.sn->atmos == 1;
+            thd_live = p->tv && done.sn->codec == SN_TRUEHD && done.sn->atmos == 1;
+            if (!ddp) { drop = p->ov; p->ov = NULL; }
+            if (!thd_live) { tdrop = p->tv; p->tv = NULL; }
+            if (ddp || thd_live) {
+                if (ddp && g_loud) objloud_claim(p->ov);
+                if (thd_live && g_loud && thdloud_start() == 0) thdloud_claim(p->tv);
+                atomic_store_explicit(&g_live[i], o, memory_order_release);
+            } else {
+                o->write = orig;
+                p->o = NULL;
+            }
         }
         break;
     }
     pthread_mutex_unlock(&g_pub_lock);
+    free(drop);
+    free(tdrop);
     if (done.sn) {
         if (done.codec)
             publish(o, done.codec, done.bitstream, done.rate, done.ch, done.sn->atmos, done.sn->dtsx, done.src);
         LOGI("stream %p: %s atmos %d dtsx %d", (void *)o, sniff_name(done.sn->codec), done.sn->atmos, done.sn->dtsx);
+        if (thd_live) objpub_set_format(TVP_FMT_TRUEHD, "7.1.4");
         wire_arm();
         free(done.sn);
     }
@@ -724,24 +923,246 @@ static void peek_start(struct audio_stream_out *o, int iec, int sn_codec, const 
     struct sniff *sn = malloc(sizeof(*sn));
     if (!sn) return;
     sniff_init(sn, iec, sn_codec);
+    /* could be DD+: the object view's framer, ready before the first write */
+    int obj = objects_on();
+    struct objview *ov = obj && (sn_codec == SN_EAC3 || (iec && sn_codec == SN_UNKNOWN)) ? malloc(sizeof(*ov)) : NULL;
+    if (ov) objview_init(ov, iec);
+    struct thdview *tv = obj && (sn_codec == SN_TRUEHD || (iec && sn_codec == SN_UNKNOWN)) ? malloc(sizeof(*tv)) : NULL;
+    if (tv) thdview_init(tv, iec);
+    if (ov && g_loud) objloud_start();
     pthread_mutex_lock(&g_pub_lock);
     for (int i = 0; i < MAX_PEEK; i++) if (!g_peek[i].o) {
-        g_peek[i] = (struct peek){ o, o->write, sn, codec, src, bitstream, rate, ch };
+        g_peek[i] = (struct peek){ o, o->write, sn, codec, src, bitstream, rate, ch, ov, tv };
         o->write = peek_write;
         sn = NULL;
+        ov = NULL;
+        tv = NULL;
         break;
     }
     pthread_mutex_unlock(&g_pub_lock);
     free(sn);
+    free(ov);
+    free(tv);
+}
+
+/* 2-channel IEC 61937 outputs (DD, DD+, DTS core and HRA: the stock HAL decodes them through MS12) take their position
+ * from iecpos.c; 8-channel (HBR) ones keep the stock position, which counts every frame written. */
+#define MAX_IEC 4
+struct iec_fns {
+    ssize_t (*write)(struct audio_stream_out *, const void *, size_t);
+    int (*render)(const struct audio_stream_out *, uint32_t *);
+    int (*pres)(const struct audio_stream_out *, uint64_t *, struct timespec *);
+    int (*flush)(struct audio_stream_out *);
+    int (*standby)(struct audio_stream *);
+    uint32_t (*latency)(const struct audio_stream_out *);
+};
+static int ms12_fix_ok(void);
+static pthread_mutex_t g_iec_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct iec_fns g_iec_fns; /* the stock's, the same for every stock stream: for a stream not found */
+static struct iec_out {
+    struct audio_stream_out *_Atomic o;
+    struct iec_fns fns;
+    int obs;                     /* vendor.media.audio.tvp.iecpos=obs: worked out, the stock's handed out */
+    int lat;                     /* the stock latency has been read (after the first write, once the HAL is set up) */
+    pthread_mutex_t lock;
+    struct iecpos p;
+    uint64_t frames, skipped;
+} g_iec[MAX_IEC] = { /* the locks live as long as the service: a late position read may still hold one at close */
+    { .lock = PTHREAD_MUTEX_INITIALIZER }, { .lock = PTHREAD_MUTEX_INITIALIZER },
+    { .lock = PTHREAD_MUTEX_INITIALIZER }, { .lock = PTHREAD_MUTEX_INITIALIZER },
+};
+
+static struct iec_out *iec_find(const void *s)
+{
+    for (int i = 0; i < MAX_IEC; i++)
+        if ((const void *)atomic_load_explicit(&g_iec[i].o, memory_order_acquire) == s) return &g_iec[i];
+    return NULL;
+}
+
+static uint64_t mono_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static ssize_t iec_write(struct audio_stream_out *o, const void *buf, size_t bytes)
+{
+    struct iec_out *w = iec_find(o);
+    if (!w) return g_iec_fns.write ? g_iec_fns.write(o, buf, bytes) : -ENODEV;
+    uint32_t n = (uint32_t)(bytes / 4), nc = buf ? iecpos_scan(&w->p, buf, n) : n;
+    pthread_mutex_lock(&w->lock);
+    iecpos_start(&w->p, n);    /* the stock write can block and move the stock count itself */
+    pthread_mutex_unlock(&w->lock);
+    ssize_t rc = w->fns.write(o, buf, bytes);
+    uint32_t took = rc > 0 ? (uint32_t)((size_t)rc / 4) : 0;
+    if (took < nc) nc = took;
+    uint32_t ms = took && !w->lat && w->fns.latency ? w->fns.latency(o) : 0;
+    pthread_mutex_lock(&w->lock);
+    iecpos_wrote(&w->p, took, nc, mono_ns());
+    if (ms) { iecpos_latency(&w->p, ms); w->lat = 1; }
+    w->frames += took;
+    w->skipped += nc;
+    pthread_mutex_unlock(&w->lock);
+    return rc;
+}
+
+/* the stock call runs outside our lock: a binder read must never wait behind a write blocked in the HAL */
+static uint64_t iec_position(struct iec_out *w, const struct audio_stream_out *o, int *rc, uint64_t *raw,
+                             struct timespec *raw_ts, uint64_t *ts_ns, uint64_t *base)
+{
+    *raw = 0;
+    raw_ts->tv_sec = raw_ts->tv_nsec = 0;
+    *rc = w->fns.pres(o, raw, raw_ts);
+    uint64_t raw_ns = (uint64_t)raw_ts->tv_sec * 1000000000ull + (uint64_t)raw_ts->tv_nsec;
+    pthread_mutex_lock(&w->lock);
+    uint64_t pos = iecpos_eval(&w->p, *rc == 0, *raw, raw_ns, mono_ns(), ts_ns);
+    *base = w->p.base;
+    pthread_mutex_unlock(&w->lock);
+    return pos;
+}
+
+static int iec_get_render_position(const struct audio_stream_out *o, uint32_t *frames)
+{
+    struct iec_out *w = iec_find(o);
+    if (!w) return g_iec_fns.render ? g_iec_fns.render(o, frames) : -ENOSYS;
+    if (!frames) return -EINVAL;
+    int rc;
+    uint64_t raw, ts_ns, base;
+    struct timespec raw_ts;
+    uint64_t pos = iec_position(w, o, &rc, &raw, &raw_ts, &ts_ns, &base);
+    if (w->obs) return w->fns.render(o, frames);
+    *frames = (uint32_t)pos;   /* AudioFlinger widens it by the difference, so it may wrap */
+    return pos ? 0 : 3;        /* the stock's answer before anything has played (Result::INVALID_STATE) */
+}
+
+static int iec_get_presentation_position(const struct audio_stream_out *o, uint64_t *frames, struct timespec *ts)
+{
+    struct iec_out *w = iec_find(o);
+    if (!w) return g_iec_fns.pres ? g_iec_fns.pres(o, frames, ts) : -ENOSYS;
+    if (!frames || !ts) return -EINVAL;
+    int rc;
+    uint64_t raw, ts_ns, base;
+    struct timespec raw_ts;
+    uint64_t pos = iec_position(w, o, &rc, &raw, &raw_ts, &ts_ns, &base);
+    if (w->obs) { *frames = raw; *ts = raw_ts; return rc; }
+    pos += base;
+    *frames = pos;             /* 0 until something has played: never a stock count from before a flush */
+    ts->tv_sec = (time_t)(ts_ns / 1000000000ull);
+    ts->tv_nsec = (long)(ts_ns % 1000000000ull);
+    return pos ? 0 : rc;
+}
+
+static void iec_epoch(struct iec_out *w, const struct audio_stream_out *o, int standby)
+{
+    uint64_t raw = 0;
+    struct timespec ts;
+    if (w->fns.pres(o, &raw, &ts)) raw = 0;
+    pthread_mutex_lock(&w->lock);
+    if (standby) iecpos_standby(&w->p, raw);
+    else iecpos_flush(&w->p, raw);
+    pthread_mutex_unlock(&w->lock);
+}
+
+static int iec_flush(struct audio_stream_out *o)
+{
+    struct iec_out *w = iec_find(o);
+    if (!w) return g_iec_fns.flush ? g_iec_fns.flush(o) : -ENOSYS;
+    int rc = w->fns.flush(o);
+    iec_epoch(w, o, 0);
+    return rc;
+}
+
+static int iec_standby(struct audio_stream *s)
+{
+    struct iec_out *w = iec_find(s);
+    if (!w) return g_iec_fns.standby ? g_iec_fns.standby(s) : -ENODEV;
+    int rc = w->fns.standby(s);
+    iec_epoch(w, (const struct audio_stream_out *)s, 1);
+    return rc;
+}
+
+/* before peek_start, so the sniffer's write wraps ours and hands it back when done. Only on the stock build the
+ * position code was read from (like the ms12_out clear). */
+static void iec_attach(struct audio_stream_out *o, audio_output_flags_t flags, uint32_t rate, uint32_t ch)
+{
+    if (!g_iecpos || ch != 2 ||
+        (flags & (AUDIO_OUTPUT_FLAG_HW_AV_SYNC | AUDIO_OUTPUT_FLAG_COMPRESS_OFFLOAD | AUDIO_OUTPUT_FLAG_MMAP_NOIRQ)) ||
+        !in_stock(o->write) || !in_stock(o->get_render_position) || !in_stock(o->get_presentation_position) ||
+        !in_stock(o->common.standby) || (o->flush && !in_stock(o->flush)) || !ms12_fix_ok())
+        return;
+    char v[PROP_VALUE_MAX] = "";
+    __system_property_get("vendor.media.audio.tvp.iecpos", v);
+    if (!strcmp(v, "0")) return;
+    if (!rate) rate = o->common.get_sample_rate(&o->common);
+    struct iec_out *w = NULL;
+    pthread_mutex_lock(&g_iec_lock);
+    for (int i = 0; i < MAX_IEC && !w; i++)
+        if (!atomic_load(&g_iec[i].o)) w = &g_iec[i];
+    if (w) {
+        w->fns = (struct iec_fns){ o->write, o->get_render_position, o->get_presentation_position, o->flush,
+                                   o->common.standby, in_stock(o->get_latency) ? o->get_latency : NULL };
+        if (!g_iec_fns.write) g_iec_fns = w->fns;
+        w->obs = !strcmp(v, "obs");
+        w->lat = 0;
+        pthread_mutex_lock(&w->lock);
+        iecpos_init(&w->p, rate);
+        w->frames = w->skipped = 0;
+        pthread_mutex_unlock(&w->lock);
+        atomic_store_explicit(&w->o, o, memory_order_release);
+        o->write = iec_write;
+        o->get_render_position = iec_get_render_position;
+        o->get_presentation_position = iec_get_presentation_position;
+        if (o->flush) o->flush = iec_flush;
+        o->common.standby = iec_standby;
+    }
+    pthread_mutex_unlock(&g_iec_lock);
+    if (w) LOGI("iecpos: stream %p (%u Hz) counts pause bursts and stalls beside the stock position%s", (void *)o, rate,
+                w->obs ? " (observe only)" : "");
+}
+
+/* after the sniffer has handed the write back, before the stock close */
+static void iec_detach(struct audio_stream_out *o)
+{
+    pthread_mutex_lock(&g_iec_lock);
+    struct iec_out *w = iec_find(o);
+    uint64_t frames = 0, skipped = 0, bridged = 0, queue = 0;
+    uint32_t rate = 1;
+    int counts = 0, obs = 0;
+    if (w) {
+        o->write = w->fns.write;
+        o->get_render_position = w->fns.render;
+        o->get_presentation_position = w->fns.pres;
+        o->flush = w->fns.flush;
+        o->common.standby = w->fns.standby;
+        pthread_mutex_lock(&w->lock);
+        frames = w->frames;
+        skipped = w->skipped;
+        bridged = w->p.bridged;
+        queue = w->p.qn;
+        rate = w->p.rate;
+        counts = w->p.nc_in_stock;
+        obs = w->obs;
+        pthread_mutex_unlock(&w->lock);
+        atomic_store(&w->o, NULL);
+    }
+    pthread_mutex_unlock(&g_iec_lock);
+    if (w)
+        LOGI("iecpos: stream %p closed%s: %llu ms taken, %llu ms outside codec bursts, HAL queue %llu ms, longest stock "
+             "stall bridged %llu ms, stock counts pause %d", (void *)o, obs ? " (observe only)" : "",
+             (unsigned long long)(frames * 1000 / rate), (unsigned long long)(skipped * 1000 / rate),
+             (unsigned long long)(queue * 1000 / rate), (unsigned long long)(bridged * 1000 / rate), counts);
 }
 
 static void describe_open(struct audio_stream_out *o, audio_output_flags_t flags, const struct audio_config *c)
 {
+    if (c && !(flags & AUDIO_OUTPUT_FLAG_DIRECT) && (c->format & AUDIO_FORMAT_MAIN_MASK)) LOGI("open: flags 0x%x format 0x%x not hooked", flags, c->format);
     if (!(flags & AUDIO_OUTPUT_FLAG_DIRECT) || !c) return;
     uint32_t fmt = c->format, main = fmt & AUDIO_FORMAT_MAIN_MASK, ch = (uint32_t)__builtin_popcount(c->channel_mask);
     int bypass = atomic_load(&g_hdmi_format) == 6;
     int joc = fmt == AUDIO_FORMAT_E_AC3_JOC ? 1 : -1;
     if (main == AUDIO_FORMAT_IEC61937) {
+        iec_attach(o, flags, c->sample_rate, ch);
         peek_start(o, 1, SN_UNKNOWN, NULL, 1, c->sample_rate, ch, NULL);
     } else if (main == AUDIO_FORMAT_E_AC3) {
         publish(o, "eac3", 1, 192000, 2, joc, 0, "eac3");
@@ -775,16 +1196,40 @@ static int tvp_open_output(struct audio_hw_device *dev, audio_io_handle_t handle
     return rc;
 }
 
+/* PS7718.5826N's stock HAL keeps adev->ms12_out (+0x10c50) after closing that stream; the next HDMI reconnect with
+ * nothing playing reads the freed stream and crashes the audio service (issue #76, armyplace). Only for that build. */
+#define MS12_OUT_OFF 0x10c50
+#define STOCK_5826N_SIZE 532600
+static int ms12_fix_ok(void)
+{
+    static int ok = -1;
+    if (ok < 0) {
+        struct stat st;
+        ok = !stat("/vendor/lib/hw/audio.primary.amlogic.so", &st) && st.st_size == STOCK_5826N_SIZE;
+        LOGI("ms12_out clear on close: %s", ok ? "on" : "off (other stock HAL)");
+    }
+    return ok;
+}
+
 static void tvp_close_output(struct audio_hw_device *dev, struct audio_stream_out *o)
 {
     pthread_mutex_lock(&g_pub_lock);
     for (int i = 0; i < MAX_PEEK; i++) if (g_peek[i].o == o) {
+        atomic_store(&g_live[i], NULL);
         o->write = g_peek[i].write;
         g_peek[i].o = NULL;
         free(g_peek[i].sn);
+        objloud_release(g_peek[i].ov);
+        free(g_peek[i].ov);
+        thdloud_release(g_peek[i].tv);
+        free(g_peek[i].tv);
+        g_peek[i].tv = NULL;
+        g_peek[i].sn = NULL;
+        g_peek[i].ov = NULL;
     }
     int shown = g_shown == o;
     pthread_mutex_unlock(&g_pub_lock);
+    iec_detach(o);
     if (shown) publish(NULL, "none", 0, 0, 0, -1, -1, NULL);
     pthread_mutex_lock(&g_out_lock);
     struct wrapped_out **pp = &g_outs, *w = NULL;
@@ -805,6 +1250,10 @@ static void tvp_close_output(struct audio_hw_device *dev, struct audio_stream_ou
              (unsigned long long)w->in_bytes, (unsigned long long)w->out_bursts, w->pk.resyncs, w->errors);
     }
     stock_close_output(dev, o);
+    if (ms12_fix_ok()) {	/* after the close, which may still use it; only the pointer is compared */
+        void **ms12 = (void **)((char *)dev + MS12_OUT_OFF);
+        if (*ms12 == (void *)o) { *ms12 = NULL; LOGI("ms12_out cleared with stream %p", (void *)o); }
+    }
     if (w) { pthread_mutex_destroy(&w->lock); free(w); }
 }
 
@@ -816,7 +1265,12 @@ static void read_switches(void)
     if (strstr(v, "nobypass")) g_bypass = 0;
     if (strstr(v, "nodsp")) g_dsp = 0;
     if (strstr(v, "nodtshd")) g_dtshd = 0;
-    LOGI("Tesseract VP audio %s: bypass %d, dsp %d, dtshd %d ('%s')", TVP_VERSION, g_bypass, g_dsp, g_dtshd, v);
+    if (strstr(v, "noloud")) g_loud = 0;
+    if (strstr(v, "noinobj")) g_in_tap = 0;
+    if (strstr(v, "noinhold")) g_in_hold = 0;
+    if (strstr(v, "noiecpos")) g_iecpos = 0;
+    LOGI("Tesseract VP audio %s: bypass %d, dsp %d, dtshd %d, loud %d, iecpos %d ('%s')", TVP_VERSION, g_bypass, g_dsp,
+         g_dtshd, g_loud, g_iecpos, v);
 }
 
 static int find_stock(struct dl_phdr_info *info, size_t sz, void *arg)
@@ -834,6 +1288,22 @@ static int find_stock(struct dl_phdr_info *info, size_t sz, void *arg)
     return 1;
 }
 
+static pthread_mutex_t g_dev_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct audio_hw_device *g_dev;
+static int g_dev_refs;
+
+/* the device stays open for the life of the audio service: when audioserver restarts, Fire OS can still call initCheck through
+ * its old wrapper after the close, and a freed device (its memory reused by the next open) crashed it again with sound dead */
+static int tvp_close_dev(struct hw_device_t *d)
+{
+    pthread_mutex_lock(&g_dev_lock);
+    if (g_dev && d == &g_dev->common && g_dev_refs > 0) g_dev_refs--;
+    int refs = g_dev_refs;
+    pthread_mutex_unlock(&g_dev_lock);
+    LOGI("device %p closed: kept open (%d users)", (void *)d, refs);
+    return 0;
+}
+
 static int tvp_open(const struct hw_module_t *module, const char *id, struct hw_device_t **device)
 {
     (void)module;
@@ -848,9 +1318,37 @@ static int tvp_open(const struct hw_module_t *module, const char *id, struct hw_
         dl_iterate_phdr(find_stock, NULL);
         read_switches();
     }
-    int rc = g_stock_hmi->methods->open(g_stock_hmi, id, device);
-    if (rc || !*device) return rc;
+    /* one device for every open: a second stock open wipes the first device, and Fire OS may still be using it */
+    pthread_mutex_lock(&g_dev_lock);
+    if (g_dev) {
+        g_dev_refs++;
+        *device = &g_dev->common;
+        pthread_mutex_unlock(&g_dev_lock);
+        LOGI("device %p opened again: shared (%d users)", (void *)g_dev, g_dev_refs);
+        return 0;
+    }
+    pthread_mutex_unlock(&g_dev_lock);
+    int rc = -ENODEV;
+    /* the stock HAL can also hand back a half-made device right after a crash: close it and open again */
+    for (int tries = 0; tries < 6; tries++) {
+        *device = NULL;
+        rc = g_stock_hmi->methods->open(g_stock_hmi, id, device);
+        if (rc || !*device) { usleep(500000); continue; }
+        struct audio_hw_device *d = (struct audio_hw_device *)*device;
+        if (d->init_check && d->open_output_stream && d->set_parameters && d->close_output_stream) break;
+        LOGE("stock HAL gave a half-made device (try %d): opening it again", tries + 1);
+        if (d->common.close) d->common.close(&d->common);
+        *device = NULL;
+        rc = -ENODEV;
+        usleep(500000);
+    }
+    if (rc || !*device) return rc ? rc : -ENODEV;
     struct audio_hw_device *dev = (struct audio_hw_device *)*device;
+    pthread_mutex_lock(&g_dev_lock);
+    g_dev = dev;
+    g_dev_refs = 1;
+    dev->common.close = tvp_close_dev;
+    pthread_mutex_unlock(&g_dev_lock);
     if (!in_stock(dev->set_parameters) || !in_stock(dev->open_output_stream) ||
         !in_stock(dev->close_output_stream)) {
         LOGE("unexpected device layout; running stock HAL untouched");

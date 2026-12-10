@@ -1,0 +1,2 @@
+# the object view: the audio HAL keeps its shared object file in /data/vendor/audiohal
+allow hal_audio_default vendor_data_file file { read write open getattr setattr map }

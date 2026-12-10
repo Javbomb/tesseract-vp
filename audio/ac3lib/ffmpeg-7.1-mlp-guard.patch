@@ -1,0 +1,24 @@
+--- a/libavcodec/mlpdec.c	2026-12-08 13:02:36.126180000 +1100
++++ b/libavcodec/mlpdec.c	2026-12-08 13:02:47.840943900 +1100
+@@ -1016,6 +1016,21 @@
+         return AVERROR_INVALIDDATA;
+     }
+ 
++    /* a substream whose parameters were rejected keeps blocksize 0 (or FIR + IIR orders over 8) and the next
++     * access unit decodes it again: the ARM filter (mlpdsp_armv5te.S) then loops ~2^32 times over memory and
++     * indexes past its jump tables. Refused until the next restart header resets both (issue #76, armyplace) */
++    if (!s->blocksize) {
++        av_log(m->avctx, AV_LOG_ERROR, "Invalid blocksize.\n");
++        return AVERROR_INVALIDDATA;
++    }
++    for (ch = s->min_channel; ch <= s->max_channel; ch++) {
++        const ChannelParams *cp = &s->channel_params[ch];
++        if (cp->filter_params[FIR].order + cp->filter_params[IIR].order > 8) {
++            av_log(m->avctx, AV_LOG_ERROR, "Total filter orders too high.\n");
++            return AVERROR_INVALIDDATA;
++        }
++    }
++
+     memset(&m->bypassed_lsbs[s->blockpos][0], 0,
+            s->blocksize * sizeof(m->bypassed_lsbs[0]));
+ 

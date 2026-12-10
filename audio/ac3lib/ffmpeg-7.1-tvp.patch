@@ -1,0 +1,40 @@
+--- a/libavcodec/ac3dec.c
++++ b/libavcodec/ac3dec.c
+@@ -705,6 +705,12 @@
+     }
+ }
+ 
++#if !USE_FIXED
++/* Tesseract VP: each block's scaled coefficients go to the hook (ch in bitstream order, LFE last); skip drops the IMDCT */
++void (*ff_ac3_coef_hook)(int ch, int blk, const float *coef);
++int ff_ac3_skip_imdct;
++#endif
++
+ /**
+  * Inverse MDCT Transform.
+  * Convert frequency domain coefficients to time-domain audio samples.
+@@ -714,6 +720,11 @@
+ {
+     int ch;
+ 
++#if !USE_FIXED
++    if (ff_ac3_skip_imdct)
++        return;
++#endif
++
+     for (ch = 1; ch <= channels; ch++) {
+         if (s->block_switch[ch]) {
+             int i;
+@@ -1439,6 +1450,12 @@
+         ff_eac3_apply_spectral_extension(s);
+     }
+ 
++#if !USE_FIXED
++    if (ff_ac3_coef_hook)
++        for (ch = 1; ch <= s->channels; ch++)
++            ff_ac3_coef_hook(ch - 1, blk, s->transform_coeffs[ch]);
++#endif
++
+     /* downmix and MDCT. order depends on whether block switching is used for
+        any channel in this block. this is because coefficients for the long
+        and short transforms cannot be mixed. */
