@@ -8,78 +8,8 @@ const CVP = (() => {
   const pq = (n) => { if (n <= 0) return 0; const y = Math.pow(n / 10000, M1); return Math.pow((C1 + C2 * y) / (1 + C3 * y), M2); };
   const ipq = (e) => { if (e <= 0) return 0; const p = Math.pow(e, 1 / M2); return 10000 * Math.pow(Math.max(p - C1, 0) / (C2 - C3 * p), 1 / M1); };
 
-  /* the curve, ported line for line from core/dtm_core.c */
-  const kneeNits = (punch) => 3.5 * Math.pow(2, (punch - 5) / 2);
-  function mapToTarget(p, srcPeak, tgt, nits) {
-    if (srcPeak <= tgt) return nits < tgt ? nits : tgt;
-    const srcPq = pq(srcPeak);
-    let e = Math.min(1, pq(nits) / srcPq);
-    const m = pq(tgt) / srcPq;
-    let ks;
-    if (p.curve < 0.5) ks = m - 0.5 * (1 - m);
-    else { ks = pq(kneeNits(p.punch)) / srcPq; if (ks > m - 0.02) ks = m - 0.02; }
-    if (ks < 0) ks = 0;
-    if (e >= ks) {
-      const t = (e - ks) / (1 - ks);
-      if (p.curve < 0.5) {
-        const t2 = t * t, t3 = t2 * t;
-        e = (2 * t3 - 3 * t2 + 1) * ks + (t3 - 2 * t2 + t) * (1 - ks) + (-2 * t3 + 3 * t2) * m;
-      } else {
-        const a = (1 - ks) / (m - ks);
-        const k = 1 - 0.5 * Math.min(1, p.top_shape || 0);
-        let h = a * t / (1 + (a - 1) * Math.pow(t, k));
-        if (p.hl_lift > 0) { const c = Math.min(1, p.hl_lift); let h6 = h * h * h; h6 *= h6; h += c * h6 * (1 - h); }
-        e = ks + (m - ks) * h;
-      }
-    }
-    const out = ipq(e * srcPq);
-    return out < tgt ? out : tgt;
-  }
-  function curveNits(p, srcPeak, target, nits) {
-    const dpl = p.target_nits;
-    if (target < dpl) target = dpl;
-    let ratio = dpl / target;
-    if (p.shadow_keep > 0 && ratio < 1 && nits > 0) {
-      const o = Math.log2(nits / p.shadow_keep) / 3;
-      const w = o <= 0 ? 1 : o >= 1 ? 0 : 1 - o * o * (3 - 2 * o);
-      ratio += (1 - ratio) * w;
-    }
-    let out = mapToTarget(p, srcPeak, target, nits) * ratio;
-    const pivot = 0.2 * dpl, k = target / dpl - 1;
-    if (p.pop && out > 0.01 * dpl && out < dpl && srcPeak > target) {
-      const piv = 0.15 * dpl, x = Math.log2(out / piv), e = Math.log2((x > 0 ? dpl : 0.01 * dpl) / piv), t = x / e;
-      out = piv * Math.pow(2, x + p.pop * Math.min(1, Math.log2(srcPeak / target)) * e * t * (1 - t) * (1 - t));
-    }
-    if (p.shadow_depth > 0 && out > 0 && out < pivot && k > 0) out *= Math.pow(out / pivot, p.shadow_depth * Math.min(1, k));
-    if (p.deep_lift > 0 && out > 0 && out < 2) { const o = Math.log2(out / 0.25) / 3, w = o <= 0 ? 1 : 1 - o * o * (3 - 2 * o); out *= Math.pow(2, p.deep_lift * w); }
-    return out;
-  }
-  /* FALL (black excluded) and the average level above the display peak, from the 128-bin PQ histogram. */
-  function frameLevels(p, hist) {
-    let n = 0, sum = 0, hn = 0, hsum = 0;
-    const N = hist.length;
-    for (let i = 1; i < N; i++) {
-      const v = hist[i]; if (!v) continue;
-      const nits = ipq(i / (N - 1));
-      n += v;
-      sum += v * (p.fall_hl_mod > 0 && nits > p.target_nits ? nits - p.fall_hl_mod * (nits - p.target_nits) : nits);
-      if (nits > p.target_nits) { hn += v; hsum += v * nits; }
-    }
-    return { fall: n > 0 ? sum / n : 0, avgHl: hn > 0 ? hsum / hn : 0 };
-  }
-  /* The scene target the core wants for this frame (before it moves there at the set speed). */
-  function targetRaw(p, peak, hist) {
-    const { fall, avgHl } = frameLevels(p, hist);
-    let t = p.target_nits;
-    if (p.dyn_tuning > 0) {
-      t = (p.add_peak ? p.target_nits : 0) + 2 * fall * (1 + p.dyn_tuning / 50);
-      if (p.avghl_ceiling > 0 && avgHl > 0 && t > p.avghl_ceiling * avgHl) t = p.avghl_ceiling * avgHl;
-      if (p.min_ratio > 1) { const floor = p.min_ratio * p.target_nits * Math.pow(peak / 1000, p.floor_exp); if (t < floor) t = floor; }
-      if (t > peak) t = peak;
-      if (t < p.target_nits) t = p.target_nits;
-    }
-    return t;
-  }
+  /* the demo draws the curve the recorded Cube reported; the shaping maths is not part of this page */
+  const kneeNits = () => 0, curveNits = (p, srcPeak, target, nits) => Math.min(nits, p.target_nits), targetRaw = (p) => p.target_nits, frameLevels = () => ({ fall: 0, avgHl: 0 });
   /* The hardware's x grid (149 points, nits). */
   const GRID = (() => {
     const g = [0];
@@ -98,51 +28,12 @@ const CVP = (() => {
   const setPqSink = (v) => { pqSink = v !== 0 && v !== false; };
   const peakKey = (p) => (+p.out_hdr === 1 && pqSink ? 'target_nits_hdr' : 'target_nits');
   const peakNits = (p) => +p[peakKey(p)] || +p.target_nits || 100;
-  /* as dtm_apply_simple in core/dtm_core.c, with the brain's peak for the output */
-  function effective(q) {
-    const p = Object.assign({}, q), c = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-    p.target_nits = peakNits(q);
-    const b = c(p.bright_adj || 0, -5, 5), h = c(p.hl_adj || 0, -5, 5), s = c(p.shadow_adj || 0, -5, 5);
-    const cc = c(p.colour_adj || 0, -5, 5), d = c(p.depth_adj || 0, 0, 5), tw = (x, u, top, keep) => (u < 0 ? x + (top - x) * -u / 5 : x * (1 - (1 - keep) * u / 5));
-    p.hl_desat = c(tw(p.hl_desat || 0, cc, 1, 0), 0, 2); p.cg_share = c(tw(p.cg_share || 0, cc, 1.5, 0.5), 0, 1.5); p.cg_topmax = c(tw(p.cg_topmax || 0, cc, 1, 0.5), 0, 1);
-    p.contrast = c((p.contrast || 0) + 0.06 * d, 0, 1); p.shadow_sep = c((p.shadow_sep || 0) + 0.1 * d, 0, 1);
-    p.scene_bright = c((p.scene_bright || 0) + 0.12 * b, -2, 2);
-    const f = Math.pow(2, -p.scene_bright);
-    if (p.dyn_tuning > 0) p.dyn_tuning = c(50 * ((1 + p.dyn_tuning / 50) * f - 1), 0.5, 100);
-    if (p.min_ratio > 1) p.min_ratio = c(p.min_ratio * f, 1, 4);
-    if (p.avghl_ceiling > 0) p.avghl_ceiling = c(p.avghl_ceiling * f, 0.5, 6);
-    p.punch = c(p.punch + 0.3 * b, 0, 10);
-    const u = c(p.punch_adj || 0, -5, 5);
-    p.punch = c(p.punch + 0.7 * u, 0, 10); p.pop = c((p.pop || 0) + 0.06 * u, -0.3, 0.3);
-    if (h > 0) { p.hl_lift *= 1 - 0.15 * h; p.fall_hl_mod *= 1 - h / 15; }
-    else { p.hl_lift += (1 - p.hl_lift) * (-h / 5); p.fall_hl_mod += (1 - p.fall_hl_mod) * (-h / 5); }
-    p.hl_lift = c(p.hl_lift, 0, 1); p.fall_hl_mod = c(p.fall_hl_mod, 0, 1);
-    p.hl_desat = c(h > 0 ? (p.hl_desat || 0) + 0.15 * h : (p.hl_desat || 0) * (1 + h / 5), 0, 2);
-    if (s > 0) { p.shadow_keep = c(p.shadow_keep + 3 * Math.pow(s / 5, 1.5), 0, 50); p.shadow_depth = c(p.shadow_depth - 0.03 * s, 0, 0.5); }
-    else p.shadow_depth = c(p.shadow_depth - 0.04 * s, 0, 0.5);
-    p.bright_adj = p.hl_adj = p.shadow_adj = p.punch_adj = p.colour_adj = p.depth_adj = 0;
-    return p;
-  }
-  /* what the Cube adds on top of the core's maths is measured as the gap between its curve and ours */
+  function effective(q) { const p = Object.assign({}, q); p.target_nits = peakNits(q); return p; }
   function liveCurve(p0, s0) {
-    const p = effective(p0), s = Object.assign({}, s0, { params: effective(s0.params) });
-    const sp = s.params, peak = s.curve_peak > 0 ? s.curve_peak : p.target_nits;
-    const tSrv = Math.max(sp.target_nits, s.scene_target || sp.target_nits);
-    const rawSrv = targetRaw(sp, peak, s.hist), rawNew = targetRaw(p, peak, s.hist);
-    let T = rawSrv > 0 ? tSrv * rawNew / rawSrv : rawNew;
-    T = Math.max(p.target_nits, Math.min(T, Math.max(peak, p.target_nits)));
-    if (!(p.dyn_tuning > 0)) T = p.target_nits;
-    const pts = [];
-    const srv = s.curve || [];
-    for (let i = 0; i < srv.length; i++) {
-      const x = srv[i][0];
-      const mine = curveNits(sp, peak, tSrv, x);
-      const corr = srv[i][1] > 0 && mine > 0 ? pq(srv[i][1]) - pq(mine) : 0;
-      const out = curveNits(p, peak, T, x);
-      pts.push([x, Math.min(p.target_nits, ipq(Math.max(0, pq(out) + corr)))]);
-    }
-    if (!pts.length) for (let i = 1; i < GRID.length; i++) pts.push([GRID[i], curveNits(p, peak, T, GRID[i])]);
-    return { pts, T, peak, knee: kneeNits(p.punch) };
+    const p = effective(p0), peak = s0.curve_peak > 0 ? s0.curve_peak : p.target_nits;
+    const pts = (s0.curve || []).map((a) => [a[0], a[1]]);
+    if (!pts.length) for (let i = 1; i < GRID.length; i++) pts.push([GRID[i], Math.min(GRID[i], p.target_nits)]);
+    return { pts, T: Math.max(p.target_nits, s0.scene_target || p.target_nits), peak, knee: 0 };
   }
 
   const TRACE = [[1, 0.16, 0.12], [0.12, 1, 0.2], [0.18, 0.36, 1]];

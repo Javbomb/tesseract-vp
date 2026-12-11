@@ -4211,36 +4211,8 @@ function tmLinks() {
       const tx = moved ? `in use ${f(k, eff[k])}` : ''; if (iu && iu.textContent !== tx) iu.textContent = tx; }
   }
 }
-/* Adaptation speed's instrument: a 1-second flash and how the target follows it, with this Cube's
- * rise, fall, speeds and the scene target formula (dtm_core.c), on an example scene */
-function drawFlash() {
-  const svg = $('flashSvg'); if (!svg || !svg.clientWidth) return;
-  const W = Math.round(svg.clientWidth), H = Math.min(220, Math.max(90, Math.round(svg.clientHeight))); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  const p = CVP.effective(params), n = (k, d) => (p[k] == null ? d : +p[k]);
-  const tn = n('target_nits', 100), rise = n('rise_seconds', 0.25), fallS = n('fall_seconds', 2), scale = n('speed_scale', 1) || 1;
-  const sp = [0, n('speed1', 10), n('speed2', 20), n('speed3', 40), n('speed4', 80), n('speed5', 160), n('speed6', 320)], at = [0, 0.2, 0.5, 1, 2, 4, 8];
-  const spd = (d) => { for (let i = 1; i < 7; i++) if (d <= at[i]) { const f = (d - at[i - 1]) / (at[i] - at[i - 1]); return sp[i - 1] + f * (sp[i] - sp[i - 1]); } return sp[6]; };
-  const want = (pk, fl, hl) => { let t = tn; const dt = n('dyn_tuning', 0);
-    if (dt > 0) { t = (n('add_peak', 0) ? tn : 0) + 2 * fl * (1 + dt / 50); const ce = n('avghl_ceiling', 2.75); if (ce > 0 && hl > 0 && t > ce * hl) t = ce * hl;
-      const mr = n('min_ratio', 1); if (mr > 1) { const fo = mr * tn * Math.pow(pk / 1000, n('floor_exp', 0.1)); if (t < fo) t = fo; } if (t > pk) t = pk; if (t < tn) t = tn; }
-    return t; };
-  const dt = 1 / 24, T = 5, raw = [], tw = [], tg = [];
-  let pk = 300, tgt = want(300, 25, 160);
-  for (let i = 0; i <= T / dt; i++) {
-    const t = i * dt, on = t >= 0.8 && t < 1.8, r = on ? 1500 : 300, fl = on ? 140 : 25, hl = on ? 650 : 160;
-    const tc = r > pk ? rise : fallS, a = tc > 0 ? 1 - Math.exp(-dt / tc) : 1; pk = ipq(pq(pk) + a * (pq(r) - pq(pk)));
-    const w = want(pk, fl, hl), d = (w > tgt ? w / tgt : tgt / w) - 1, st = Math.log(1 + scale * spd(d) / 100 * dt); let m = Math.log(w / tgt); if (m > st) m = st; if (m < -st) m = -st; tgt *= Math.exp(m);
-    raw.push(r); tw.push(w); tg.push(tgt);
-  }
-  const pl = 34, pr = 8, pt = 8, pb = 18, lo = pq(Math.min(tn, 80)), hi = pq(2000);
-  const X = (i) => pl + i / (raw.length - 1) * (W - pl - pr), Y = (v) => pt + (1 - (pq(v) - lo) / (hi - lo)) * (H - pt - pb);
-  let g = '';
-  for (const v of [100, 300, 1000]) g += `<line class="gl" x1="${pl}" x2="${W - pr}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text x="${pl - 5}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end">${v >= 1000 ? '1k' : v}</text>`;
-  for (let s2 = 0; s2 <= T; s2++) g += `<text x="${X(s2 / dt).toFixed(1)}" y="${H - 4}" text-anchor="${s2 === 0 ? 'start' : s2 === T ? 'end' : 'middle'}">${s2} s</text>`;
-  const path = (a) => a.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1)).join('');
-  g += `<path d="${path(raw)}" style="stroke:var(--s-frame)" stroke-width="1.5"/><path d="${path(tw)}" style="stroke:var(--s-target)" stroke-width="1.5" stroke-dasharray="4 3"/><path d="${path(tg)}" style="stroke:var(--curve)" stroke-width="2.2"/>`;
-  svg.innerHTML = g;
-}
+/* Adaptation speed's instrument: not part of the public demo */
+function drawFlash() { const svg = $('flashSvg'); if (svg) svg.innerHTML = ''; }
 /* Advanced's instrument: your screen, mapped for, this frame's peak and Clip films at on one PQ scale */
 function drawFit() {
   const svg = $('fitSvg'); if (!svg || !svg.clientWidth) return;
