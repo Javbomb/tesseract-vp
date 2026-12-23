@@ -10,6 +10,36 @@
    "file": "XGIMI Aura 3 Max - JETI 1501.ccss",
    "display": "XGIMI Aura 3 Max",
    "from": "FS Home Theater, digitised from a JETI 1501 measurement"
+  },
+  {
+   "file": "JVC NZ900 RS4200 - Laser 0 Filter Off - Qalif.ccss",
+   "display": "JVC NZ900 / RS4200, laser 0, filter off",
+   "from": "KarlKlammer, measured with a Qalif spectrometer"
+  },
+  {
+   "file": "JVC NZ900 RS4200 - Laser 0 Filter On - Qalif.ccss",
+   "display": "JVC NZ900 / RS4200, laser 0, filter on",
+   "from": "KarlKlammer, measured with a Qalif spectrometer"
+  },
+  {
+   "file": "JVC NZ900 RS4200 - Laser 46 Filter Off - Qalif.ccss",
+   "display": "JVC NZ900 / RS4200, laser 46, filter off",
+   "from": "KarlKlammer, measured with a Qalif spectrometer"
+  },
+  {
+   "file": "JVC NZ900 RS4200 - Laser 46 Filter On - Qalif.ccss",
+   "display": "JVC NZ900 / RS4200, laser 46, filter on",
+   "from": "KarlKlammer, measured with a Qalif spectrometer"
+  },
+  {
+   "file": "JVC NZ900 RS4200 - Laser 100 Filter Off - Qalif.ccss",
+   "display": "JVC NZ900 / RS4200, laser 100, filter off",
+   "from": "KarlKlammer, measured with a Qalif spectrometer"
+  },
+  {
+   "file": "JVC NZ900 RS4200 - Laser 100 Filter On - Qalif.ccss",
+   "display": "JVC NZ900 / RS4200, laser 100, filter on",
+   "from": "KarlKlammer, measured with a Qalif spectrometer"
   }
  ]
 }
