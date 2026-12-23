@@ -1,0 +1,15 @@
+{
+ "v": 1,
+ "files": [
+  {
+   "file": "XGIMI Titan Noir Max - Qalif.ccss",
+   "display": "XGIMI Titan Noir Max",
+   "from": "measured with a Qalif spectrometer"
+  },
+  {
+   "file": "XGIMI Aura 3 Max - JETI 1501.ccss",
+   "display": "XGIMI Aura 3 Max",
+   "from": "FS Home Theater, digitised from a JETI 1501 measurement"
+  }
+ ]
+}

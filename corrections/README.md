@@ -12,7 +12,7 @@ A correction file tells a colorimeter (such as an i1Display Pro) what your displ
 1. Open the file above on your computer, phone or tablet and press **Download raw file** (the arrow at the top right of the file).
 2. Open the Cube's page in the browser: `http://<your Cube's address>:8090`.
 3. Go to **Display Calibration**, then **Meter corrections**, press **Add correction files** and choose the file.
-4. Press **Use it** next to its name.
+4. The file is now in the list. On the Cube's own screen, open **Display Calibration**, **Saved**, **Meter corrections**, choose it and press **Use this one**.
 
 If an iPhone or iPad greys the file out, rename it so that it ends in `.txt`.
 
