@@ -119,6 +119,7 @@ This repository holds Tesseract VP's **signed releases**, its [roadmap](ROADMAP.
   - red, green and blue gain and offset.
 
   Their steps are finer than most displays' own controls.
+- **[Meter correction files](corrections/)** to download, for the XGIMI Titan Noir Max and the Aura 3 Max.
 - **3D LUT and greyscale.** Upload a 3D LUT and a greyscale and gamma table for each calibration set.
 - **Gamut guardrail.** Colours held inside BT.709, DCI-P3, BT.2020 or your display's measured primaries.
 - **Calibration software (in testing).** The Cube speaks the network pattern protocols that calibration software uses (Resolve, PGenerator and UPGCI), for Calman, HCFR, DisplayCAL and ColourSpace. Checked with protocol test tools; not yet confirmed with each program.
