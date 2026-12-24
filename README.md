@@ -14,7 +14,7 @@ Tesseract VP turns a Fire TV Cube into a video processor that sits between your 
 
 This repository holds Tesseract VP's **signed releases**, its [roadmap](ROADMAP.md) and the [wiki](https://github.com/Javbomb/tesseract-vp/wiki). Installed Cubes update themselves from here.
 
-**[Download Tesseract VP Setup for Windows](https://github.com/Javbomb/tesseract-vp/releases/download/stable/Tesseract-VP-Setup.exe)** · [Website](https://javbomb.github.io/tesseract-vp/) · [DTM compare](https://javbomb.github.io/tesseract-vp/compare/) · [Upscaling compare](https://javbomb.github.io/tesseract-vp/upscaling/) · [UI demo](https://javbomb.github.io/tesseract-vp/demo/) · [HDMI output test](https://javbomb.github.io/tesseract-vp/hdmi-test/) · [All releases](https://github.com/Javbomb/tesseract-vp/releases) · [Install](#installing) · [Wiki](https://github.com/Javbomb/tesseract-vp/wiki) · [Buy me a coffee](https://buymeacoffee.com/tesseractvp)
+**[How to install](https://github.com/Javbomb/tesseract-vp/wiki/Installing)** · [Website](https://javbomb.github.io/tesseract-vp/) · [DTM compare](https://javbomb.github.io/tesseract-vp/compare/) · [Upscaling compare](https://javbomb.github.io/tesseract-vp/upscaling/) · [UI demo](https://javbomb.github.io/tesseract-vp/demo/) · [HDMI output test](https://javbomb.github.io/tesseract-vp/hdmi-test/) · [All releases](https://github.com/Javbomb/tesseract-vp/releases) · [Install](#requirements-and-installing) · [Wiki](https://github.com/Javbomb/tesseract-vp/wiki) · [Buy me a coffee](https://buymeacoffee.com/tesseractvp)
 
 > **Testers wanted.** The first Stable release, **20261126**, is out. If you have an unlocked Fire TV Cube (3rd generation), please try it and tell us how it goes: the wiki's [Testing guide](https://github.com/Javbomb/tesseract-vp/wiki/Testing-guide) lists what to try, and problems go in [Issues](https://github.com/Javbomb/tesseract-vp/issues/new/choose).
 
@@ -159,33 +159,16 @@ This repository holds Tesseract VP's **signed releases**, its [roadmap](ROADMAP.
 
 ---
 
-## Requirements
+## Requirements and installing
 
-- A **Fire TV Cube, 3rd generation** (model AFTGAZL), **unlocked and rooted** (Magisk). Tesseract VP Setup can run the community unlock for you, or install straight onto a Cube that is already rooted.
-  - The unlock only works on firmware up to the version it was made for, so prepare a new Cube before it ever updates.
-  - The unlock itself is a third-party tool and is not included in Tesseract VP.
-- A Windows 10 or 11 PC for **Tesseract VP Setup**. On a Mac or Linux, the installer is one command.
-- ADB debugging turned on on the Cube (**Settings › My Fire TV › Developer options**). Setup downloads Google's Android platform-tools for you the first time it opens.
+**[The install guide](https://github.com/Javbomb/tesseract-vp/wiki/Installing) has every step on one page**, from a Cube in its box to your first film: which Cubes work, the addresses to block, the unlock, and what to do when something stops.
 
-## Installing
+- A **Fire TV Cube, 3rd generation** (model AFTGAZL).
+- A **Windows 10 or 11 PC** for Tesseract VP Setup, which backs up the Cube, unlocks it and installs everything. Mac and Linux are in the guide too.
 
-1. Download **[Tesseract-VP-Setup.exe](https://github.com/Javbomb/tesseract-vp/releases/download/stable/Tesseract-VP-Setup.exe)** and run it. It installs for your Windows account only, with no administrator prompt, and adds Tesseract VP Setup to the Start menu.
-   - Windows may say it "protected your PC" because the installer is new. Choose **More info › Run anyway**.
-2. Tesseract VP Setup opens. The first time, it offers to download Google's platform-tools (about 8 MB), which it needs to talk to a Cube.
-3. Press **Find Cubes** (or type the Cube's address), then follow the large first button. It backs up the Cube, unlocks it if needed and installs, showing each step as it runs.
-4. Open the control page at `http://<cube>:8090/`.
-
-Or paste one line into PowerShell, which downloads and installs the same thing and opens Setup:
-
-```powershell
-irm https://github.com/Javbomb/tesseract-vp/releases/download/stable/go.ps1 | iex
-```
-
-Backups are kept in **Documents › Tesseract VP › backups**. To remove Tesseract VP Setup from the PC, use **Settings › Apps** like any other program; your Cubes keep running.
+> **New Cube? Block Amazon's updates before you plug it in.** The unlock works up to Fire OS PS7718.5826. Amazon closed it in PS7719, and there is no way back. The six addresses are in [step 1 of the guide](https://github.com/Javbomb/tesseract-vp/wiki/Installing#1-block-amazons-updates-first).
 
 **Phone app (Android):** on the phone, open **[Tesseract-VP-Remote.apk](https://github.com/Javbomb/tesseract-vp/releases/download/stable/Tesseract-VP-Remote.apk)**, allow your browser to install apps when Android asks, and install it. On the same Wi-Fi it finds every Tesseract VP by itself.
-
-**Mac or Linux, or by hand:** download `tesseract-vp.zip` from the [latest release](https://github.com/Javbomb/tesseract-vp/releases), unzip it and run `install.sh <cube-address>`. The package's own `README.md` describes every step.
 
 ## Releases
 
@@ -232,7 +215,7 @@ Tesseract VP stays free, and nothing is locked behind it. If you enjoy it and ge
 
 Tesseract VP stands on the work of others in the Fire TV Cube community:
 
-- **Pro-me3us** and the XDA community behind the Cube 3 unlock, Magisk and TWRP, which Tesseract VP needs. Setup runs their unlock from [their XDA guide](https://xdaforums.com/t/unlock-magisk-twrp-firetv-3nd-gen-cube-gazelle-ps7718.4800530/); it isn't part of this project.
+- **Pro-me3us** and the XDA community behind the Cube 3 unlock, Magisk and TWRP, which Tesseract VP needs. Setup runs [their unlock](https://xdaforums.com/t/unlock-magisk-twrp-firetv-3nd-gen-cube-gazelle-ps7718.4800530/) for you; it isn't part of this project.
 - **djnice** for the Dolby Vision FEL work (vlc-fel-android), and **signde** for porting it to the Cube 3. Tesseract VP ships their FEL kernel helper (`dvfel.ko`) built unchanged from signde's [firetv-passthrough](https://github.com/signde/firetv-passthrough) under the GPL; its source and licence are in each release's module source zip.
 - **signde** for [Kodi FEL](https://github.com/signde/xbmc/releases): Setup can download it straight from signde's release and install it. VLC FEL and Wholphin FEL are signde's FEL players too.
 - **signde** for Fire TV AV, whose research into HDMI audio passthrough on the Cube 3 pointed the way for Tesseract VP's own lossless audio module: that Fire OS keeps dropping the HDMI format out of passthrough so it has to be held there, and how the voice DSP reference needs handling. The module's code is separate (a wrapper in front of the stock audio HAL, with IEC 61937 packing written from the standard) and [open source under MIT](audio). If Fire TV AV is installed, Tesseract VP's audio module switches it off (and keeps a backup), as both steer the same thing.
