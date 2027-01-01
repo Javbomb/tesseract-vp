@@ -5847,7 +5847,7 @@ function renderInfo() {
   const rate = processingRate(), on = st.short === 'on';
   const sv = last ? curveStatus(last) : null, has = !!(sv && sv.raw_peak > 0), T = has ? Math.max(sv.scene_target, tgt) : null, ratio = T ? T / tgt : null;
   $('iProcSub').textContent = st.text.split(' · ').slice(1).join(' · ');
-  put('iProc', KV('Tone mapping', { on: 'On', paused: 'On hold', offline: 'Offline' }[st.short] || 'Idle') + KV('Processing', inp.drawn_by === 'kodi' ? 'Kodi draws it' : inp.process === 'HDR_SDR' ? 'HDR → SDR' : inp.process ? inp.process.replace(/_/g, ' ') : 'none') +
+  put('iProc', KV('Tone mapping', { on: 'On', paused: 'On hold', pass: 'Off · HDR passes through', offline: 'Offline' }[st.short] || 'Idle') + KV('Processing', inp.drawn_by === 'kodi' ? 'Kodi draws it' : inp.process === 'HDR_SDR' ? 'HDR → SDR' : inp.process ? inp.process.replace(/_/g, ' ') : 'none') +
     KV('Picture colours', 'BT.2020', '', gammaName()) + KV('Average light', has ? nits(sv.fall) : '', 'nits') + KV('Highlights above peak', has ? (sv.avg_hl > 0 ? nits(sv.avg_hl) : 'none') : '', has && sv.avg_hl > 0 ? 'nits' : '') +
     KV('Mapped as if', has ? nits(T) : '', 'nits', 'the screen this scene is mapped for') + KV('Squeezed', has ? (ratio <= 1.005 ? 'no' : ratio.toFixed(2) + '×') : '') + KV('Scene changes', s ? s.cuts.toLocaleString('en-AU') : '') +
     KV('Frames processed', on && rate != null ? rate.toFixed(1) : '', 'a second'));
@@ -5946,6 +5946,7 @@ function tmState() {
   const what = inp ? `${hdr || 'Video'} · ${inp.width}×${inp.height} · ${inp.fps ? inp.fps.toFixed(3) : '–'} fps` : '';
   if (liveVideo()) return { cls: 'good', text: `Tone mapping on · ${hdr || 'HDR10'}`, short: 'on', play: `${what || 'HDR10'} · tone mapping active` };
   const hdr10 = /HDR10|^HDR$/i.test(hdr) && !/HLG|DOVI|DV/i.test(hdr);
+  if (playing && hdr10 && params.out_hdr > 1.5) return { cls: '', text: 'Tone mapping off · HDR goes out unchanged', short: 'pass', play: `${what} · HDR passes through unchanged` };
   if (playing && hdr10) return { cls: '', text: 'Tone mapping on hold · paused', short: 'paused', play: `${what} · paused` };
   if (playing) return { cls: '', text: 'Tone mapping idle · SDR passes straight through', short: 'idle', play: `${what.replace(/^Video/, 'SDR video')} · passes straight through` };
   return { cls: '', text: 'Tone mapping idle · menus pass straight through', short: 'idle', play: 'Menus · nothing playing' };
@@ -5977,7 +5978,7 @@ hdrFit();
 function chips() {
   const s = last, fresh = liveVideo(), tgt = peakN(), ratio = s ? Math.max(s.scene_target, tgt) / tgt : 1;
   const st = tmState();
-  chip('chipState', st.cls, st.text, { on: 'Tone mapping', paused: 'Paused', offline: 'Offline' }[st.short] || 'Idle');
+  chip('chipState', st.cls, st.text, { on: 'Tone mapping', paused: 'Paused', pass: 'Passthrough', offline: 'Offline' }[st.short] || 'Idle');
   chipFit();
   if (!fresh) $('chipMap').classList.add('hide');
   else if (ratio <= 1.005) chip('chipMap', 'good', 'Shown as mastered');
